@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Geometric Matching-Rule Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141d31;--line:#293650;--text:#edf2ff;--muted:#a8b4cc;--accent:#8bd5ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1050px;margin:auto;padding:16px}
+h1{font-size:1.45rem;margin:4px 0}p{color:var(--muted);margin:6px 0 14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+label{display:block;color:var(--muted);font-size:.85rem}
+input{display:block;width:100%;margin-top:5px;padding:11px;border-radius:9px;border:1px solid #43516d;background:#0b1324;color:white;font:inherit}
+button{border:0;border-radius:10px;padding:12px 14px;background:#8bd5ff;color:#07111d;font-weight:700;font-size: .95rem}
+button.secondary{background:#26344e;color:var(--text);border:1px solid #43516d}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+canvas{display:block;width:100%;height:min(68vh,620px);background:#080d18;border-radius:10px;touch-action:pan-y}
+.note{font-size:.85rem;color:var(--muted)}
+.status{font-size:.9rem;margin-top:8px;color:#b8e8ff;white-space:pre-wrap}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:#0b1324;padding:10px;border-radius:9px}.stat b{display:block;font-size:1.2rem}
+.warning{border-left:3px solid #e9bd6a;padding:9px 12px;background:#2a2418;border-radius:5px;color:#f2ddb0;font-size:.88rem}
+@media(min-width:700px){.controls{grid-template-columns:repeat(4,minmax(0,1fr))}main{padding:24px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Geometric Matching-Rule Lab</h1>
+<p>Generate a de Bruijn multigrid tiling patch, then encode each intended shared edge with a complementary physical profile.</p>
+<div class="panel">
+ <div class="controls">
+  <label>Fold symmetry N<input id="sym" type="number" min="3" max="16" step="1" value="5"></label>
+  <label>Pattern offset p<input id="pat" type="number" min="0" max="1" step="0.01" value="0.83"></label>
+  <label>Patch radius (multigrid units)<input id="rad" type="number" min="5" max="24" step="1" value="12"></label>
+  <label>Notch depth (drawing units)<input id="depth" type="number" min="0.02" max="0.22" step="0.01" value="0.08"></label>
+ </div>
+ <div class="actions"><button id="generate">Generate tiles + edge codes</button><button class="secondary" id="plain">Show plain tiles</button><button class="secondary" id="svg">Export notched SVG</button></div>
+ <div class="status" id="status">Ready. Generate a patch to begin.</div>
+</div>
+<div class="panel">
+ <canvas id="view" width="1000" height="700"></canvas>
+ <div class="stats"><div class="stat"><b id="tileCount">—</b><span class="note">tiles</span></div><div class="stat"><b id="edgeCount">—</b><span class="note">matched edges</span></div><div class="stat"><b id="codes">—</b><span class="note">distinct edge codes</span></div></div>
+</div>
+<div class="panel">
+ <b>What this version guarantees — and what it doesn't</b>
+ <p>This is a working finite-patch prototype. It reproduces the multigrid-to-dual-tile construction and assigns each shared edge in the displayed patch its own complementary geometric code. That makes the intended finite patch distinguishable from other arrangements, assuming ideal fabrication and exact fit.</p>
+ <div class="warning">It does NOT prove that the resulting reusable tile set has no periodic infinite tiling. In fact, unique edge codes for a finite patch are location-specific and do not constitute a finite universal matching-rule system. Aperiodicity and exact global phase selection remain separate mathematical problems.</div>
+ <p class="note">The patch is generated locally in your browser. No account, server, or network connection is required after this file is opened. Large N/radius values may take longer on a phone.</p>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let tiles=[],pairs=[],plain=false, viewBox={minX:0,minY:0,w:1,h:1};
+const EPS=1e-6;
+function keyPt(p){return Math.round(p.x*1e5)+","+Math.round(p.y*1e5)}
+function build(){
+ const N=Math.max(3,Math.min(16,Math.round(+$("sym").value||5)));
+ const p=Math.max(0,Math.min(1,+$("pat").value||0));
+ const radius=Math.max(5,Math.min(24,Math.round(+$("rad").value||12)));
+ const steps=2*Math.round((radius/(N-1)-1)/2)+1;
+ const ns=Array.from({length:Math.max(1,steps)},(_,i)=>i-(Math.max(1,steps)-1)/2).sort((a,b)=>Math.abs(a)-Math.abs(b));
+ const u=Array.from({length:N},(_,i)=>({x:Math.cos(2*Math.PI*i/N),y:Math.sin(2*Math.PI*i/N)}));
+ const lines=[];
+ for(let i=0;i<N;i++) for(const n of ns) lines.push({a:i,k:n+p});
+ const hits=[];
+ for(let a=0;a<lines.length;a++)for(let b=a+1;b<lines.length;b++){
+  const L=lines[a],M=lines[b]; if(L.a===M.a)continue;
+  const u1=u[L.a],u2=u[M.a],det=u1.x*u2.y-u1.y*u2.x;
+  if(Math.abs(det)<EPS)continue;
+  const x=(L.k*u2.y-u1.y*M.k)/det, y=(L.k*u2.x-M.k*u1.x)/det;
+  if(Math.hypot(x,y)>radius*.55)continue;
+  let h=hits.find(q=>Math.hypot(q.x-x,q.y-y)<1e-5);
+  if(!h){h={x,y,fams:new Set()};hits.push(h)}
+  h.fams.add(L.a);h.fams.add(M.a);
+ }
+ const made=[];
+ for(const h of hits){
+  let ang=[];
+  for(const i of h.fams){let a=2*Math.PI*i/N;ang.push(a,(a+Math.PI)%(2*Math.PI))}
+  ang=[...new Set(ang.map(a=>Math.round(a*1e7)/1e7))].sort((a,b)=>a-b);
+  if(ang.length<4)continue;
+  const mids=[];
+  for(let i=0;i<ang.length;i++){
+   const a=ang[i],b=ang[(i+1)%ang.length];
+   const x=h.x+EPS*(-Math.sin(a)-Math.sin(b))/2;
+   const y=h.y+EPS*(Math.cos(a)+Math.cos(b))/2;
+   let dx=0,dy=0;
+   for(let j=0;j<N;j++){
+    const k=Math.floor(x*u[j].x+y*u[j].y-p);
+    dx+=k*u[j].x;dy+=k*u[j].y;
+   }
+   mids.push({x:dx,y:dy});
+  }
+  let cx=mids.reduce((s,q)=>s+q.x,0)/mids.length,cy=mids.reduce((s,q)=>s+q.y,0)/mids.length;
+  const area=mids.reduce((s,q,i)=>s+q.x*mids[(i+1)%mids.length].y-q.y*mids[(i+1)%mids.length].x,0)/2;
+  if(Math.abs(area)<1e-7)continue;
+  if(area<0)mids.reverse();
+  made.push({pts:mids,cx,cy,edges:[]});
+ }
+ // Remove duplicate dual polygons.
+ const seen=new Set();tiles=[];
+ for(const t of made){
+  const sig=t.pts.map(keyPt).sort().join("|");
+  if(!seen.has(sig)){seen.add(sig);tiles.push(t)}
+ }
+ // Pair geometrically identical shared segments.
+ const edgeMap=new Map();
+ tiles.forEach((t,ti)=>t.pts.forEach((a,i)=>{
+  const b=t.pts[(i+1)%t.pts.length],ka=keyPt(a),kb=keyPt(b),k=ka<kb?ka+"~"+kb:kb+"~"+ka;
+  if(!edgeMap.has(k))edgeMap.set(k,[]);
+  edgeMap.get(k).push({ti,i,a,b});
+ }));
+ pairs=[];
+ for(const [k,list] of edgeMap)if(list.length===2){
+  const id=pairs.length+1;
+  pairs.push({id,one:list[0],two:list[1]});
+  list.forEach((e,j)=>{tiles[e.ti].edges[e.i]={id,side:j===0?1:-1,reverse:keyPt(e.a)>keyPt(e.b)}});
+ }
+ $("tileCount").textContent=tiles.length;
+ $("edgeCount").textContent=pairs.length;
+ $("codes").textContent=pairs.length;
+ $("status").textContent=`Generated ${tiles.length} dual tiles from ${N} line families (p=${p.toFixed(2)}). ${pairs.length} shared edges received complementary edge codes.`;
+ draw();
+}
+function edgePath(a,b,code,side,depth,edgeReverse=false){
+ const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len;
+ // Profile is a small binary-coded sequence of shallow triangular teeth.
+ let bits=code.toString(2).padStart(Math.max(3,Math.ceil(Math.log2(pairs.length+1))),"0");
+ if(edgeReverse)bits=bits.split("").reverse().join("");
+ const n=bits.length, pad=.12, usable=.76, step=usable/n;
+ let d=`L ${a.x+ux*len*pad} ${a.y+uy*len*pad}`;
+ for(let k=0;k<n;k++){
+  const s=pad+k*step,mid=s+step/2,end=s+step;
+  const amp=(bits[k]==="1"?1:.35)*depth*side;
+  d+=` L ${a.x+ux*len*mid-uy*amp} ${a.y+uy*len*mid+ux*amp}`;
+  d+=` L ${a.x+ux*len*end} ${a.y+uy*len*end}`;
+ }
+ d+=` L ${b.x} ${b.y}`;
+ return d;
+}
+function tilePath(t,notched,depth){
+ let d=`M ${t.pts[0].x} ${t.pts[0].y}`;
+ for(let i=0;i<t.pts.length;i++){
+  const a=t.pts[i],b=t.pts[(i+1)%t.pts.length],e=t.edges[i];
+  if(notched&&e)d+=edgePath(a,b,e.id,e.side,depth,e.reverse);
+  else d+=` L ${b.x} ${b.y}`;
+ }
+ return d+" Z";
+}
+function draw(){
+ const c=$("view"),ctx=c.getContext("2d"),W=c.width,H=c.height;
+ ctx.clearRect(0,0,W,H);ctx.fillStyle="#080d18";ctx.fillRect(0,0,W,H);
+ if(!tiles.length)return;
+ const all=tiles.flatMap(t=>t.pts),xs=all.map(p=>p.x),ys=all.map(p=>p.y);
+ const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+ const scale=Math.min((W-60)/(maxX-minX||1),(H-60)/(maxY-minY||1));
+ const tx=x=>(x-(minX+maxX)/2)*scale+W/2,ty=y=>(y-(minY+maxY)/2)*scale+H/2;
+ const dep=(+$("depth").value||.08);
+ tiles.forEach((t,i)=>{
+  ctx.beginPath();const p0=t.pts[0];ctx.moveTo(tx(p0.x),ty(p0.y));
+  for(let j=0;j<t.pts.length;j++){
+   const a=t.pts[j],b=t.pts[(j+1)%t.pts.length],e=t.edges[j];
+   if(!plain&&e){
+    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len;
+    let bits=e.id.toString(2).padStart(Math.max(3,Math.ceil(Math.log2(pairs.length+1))),"0");if(e.reverse)bits=bits.split("").reverse().join("");const n=bits.length,pad=.12,step=.76/n;
+    ctx.lineTo(tx(a.x+ux*len*pad),ty(a.y+uy*len*pad));
+    for(let k=0;k<n;k++){
+     const amp=(bits[k]==="1"?1:.35)*dep*e.side;
+     const m=pad+(k+.5)*step;
+     ctx.lineTo(tx(a.x+ux*len*m-uy*amp),ty(a.y+uy*len*m+ux*amp));
+     ctx.lineTo(tx(a.x+ux*len*(pad+(k+1)*step)),ty(a.y+uy*len*(pad+(k+1)*step)));
+    }
+    ctx.lineTo(tx(b.x),ty(b.y));
+   }else ctx.lineTo(tx(b.x),ty(b.y));
+  }
+  ctx.closePath();ctx.fillStyle=`hsl(${(i*37)%360} 42% 28%)`;ctx.fill();ctx.strokeStyle="#b6c7df";ctx.lineWidth=1.15;ctx.stroke();
+ });
+}
+function exportSVG(){
+ if(!tiles.length){build();if(!tiles.length)return}
+ const all=tiles.flatMap(t=>t.pts),xs=all.map(p=>p.x),ys=all.map(p=>p.y);
+ const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys),pad=.3;
+ const dep=+$("depth").value||.08;
+ const paths=tiles.map((t,i)=>`<path d="${tilePath(t,!plain,dep)}" fill="hsl(${(i*37)%360} 42% 80%)" stroke="#172238" stroke-width="0.018"/>`).join("\n");
+ const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX-pad} ${minY-pad} ${maxX-minX+2*pad} ${maxY-minY+2*pad}">${paths}</svg>`;
+ const blob=new Blob([svg],{type:"image/svg+xml"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+ a.href=url;a.download=`multigrid-N${$("sym").value}-p${$("pat").value}-notched.svg`;a.click();URL.revokeObjectURL(url);
+ $("status").textContent="SVG exported. Note: profiles are finite-patch edge identifiers, not a proof of an aperiodic infinite tile set.";
+}
+$("generate").addEventListener("click",()=>{plain=false;build()});
+$("plain").addEventListener("click",()=>{plain=true;draw();$("status").textContent="Showing unnotched tile outlines."});
+$("svg").addEventListener("click",exportSVG);
+$("depth").addEventListener("input",draw);
+window.addEventListener("resize",draw);
+build();
+</script>
+</body>
+</html>
